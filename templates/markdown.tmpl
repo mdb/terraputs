@@ -2,7 +2,11 @@
 
 {{ if .Description }}{{ .Description }}{{ end }}
 
+{{ if .Outputs -}}
 | Output | Value | Type
 | --- | --- | --- |
 {{ range $key, $value := .Outputs }}| {{ $key }} | {{ value $value }} | {{ dataType $value }}
 {{ end }}
+{{ else -}}
+No outputs found.
+{{ end -}}
