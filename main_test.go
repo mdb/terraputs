@@ -17,9 +17,11 @@ const (
 
 Terraform state outputs.
 
-| Output | Value | Type
-| --- | --- | --- |
-
+No outputs found.
+`
+	expectedEmptyHTMLOutput string = `<h2>foo</h2>
+<p>Terraform state outputs.</p>
+<p>No outputs found.</p>
 `
 )
 
@@ -180,6 +182,9 @@ func TestTerraputs(t *testing.T) {
 		}, {
 			command:        command(fmt.Sprintf("-state-file testdata/%s/show.json -heading foo", dir)),
 			expectedOutput: expectedEmptyOutput,
+		}, {
+			command:        command(fmt.Sprintf("-state-file testdata/%s/show.json -heading foo -output html", dir)),
+			expectedOutput: expectedEmptyHTMLOutput,
 		}}...)
 	}
 
