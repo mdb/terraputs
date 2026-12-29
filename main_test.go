@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,8 @@ func TestHelpFlag(t *testing.T) {
 		headingDesc,
 		"-output string",
 		outputDesc,
+		"-template-file string",
+		templateFileDesc,
 	}
 
 	tests := []struct {
@@ -75,6 +78,59 @@ func TestHelpFlag(t *testing.T) {
 				if !strings.Contains(string(output), o) {
 					t.Errorf("expected '%s' to include output '%s'; got '%s'", test.arg, o, output)
 				}
+			}
+		})
+	}
+}
+
+func TestTemplateFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.tmpl")
+	const report = `{{ .Heading }} / {{ .Description }}
+{{ range $name, $output := .Outputs }}{{ $name }}: {{ $output.Value }} / {{ value $output }} / {{ prettyPrint $output }} ({{ dataType $output }})
+{{ else }}No outputs
+{{ end }}`
+	if err := os.WriteFile(path, []byte(report), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const state = `{"format_version":"1.0","values":{"outputs":{
+		"count":{"value":3},"secret":{"sensitive":true,"value":["private"]}
+	}}}`
+	cmd := exec.Command("./"+testExecutable, "-template-file", path, "-state", state,
+		"-heading", "Build", "-description", "Preview", "-output", "html")
+	got, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, got)
+	}
+	const want = `Build / Preview
+count: 3 / 3 / 3 (float64)
+secret: sensitive; redacted / sensitive; redacted / sensitive; redacted ([]interface {})
+`
+	if string(got) != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+
+	got, err = exec.Command("./"+testExecutable, "-template-file", path, "-state-file", "testdata/nooutputs/show.json").CombinedOutput()
+	if err != nil || string(got) != "Outputs / Terraform state outputs.\nNo outputs\n" {
+		t.Errorf("empty state: got %q, error %v", got, err)
+	}
+}
+
+func TestTemplateFileErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.tmpl")
+	for _, tc := range []struct{ name, contents, want string }{
+		{"missing file", "", "missing.tmpl"},
+		{"invalid syntax", "{{ if }}", "missing value for if"},
+		{"execution error", "{{ .Unknown }}", "Unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.contents != "" {
+				if err := os.WriteFile(path, []byte(tc.contents), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := exec.Command("./"+testExecutable, "-template-file", path, "-state-file", "testdata/basic/show.json").CombinedOutput()
+			if err == nil || !strings.Contains(string(got), tc.want) {
+				t.Errorf("got %q, error %v, want failure mentioning %q", got, err, tc.want)
 			}
 		})
 	}
@@ -145,6 +201,10 @@ func TestTerraputs(t *testing.T) {
 
 	// Error cases
 	tests = append(tests, []testCase{{
+		command:        command(`-state '{"format_version":"1.0","values":{"outputs":{"broken":null}}}'`),
+		expectedError:  errors.New("exit status 1"),
+		expectedOutput: `output "broken" is null`,
+	}, {
 		command:        command("-state-file testdata/basic/i-do-not-exist.json -heading foo"),
 		expectedError:  errors.New("exit status 1"),
 		expectedOutput: "open testdata/basic/i-do-not-exist.json: no such file or directory",
