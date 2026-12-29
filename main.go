@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	tfjson "github.com/hashicorp/terraform-json"
@@ -29,6 +30,7 @@ const (
 	stateFileDesc      string = "Optional; the path to a local file containing 'terraform show -json' output"
 	headingDesc        string = "Optional; the heading text for use in the printed output"
 	outputDesc         string = "Optional; the output format. Supported values: md, html"
+	templateFileDesc   string = "Optional; use a local Go template file instead of the built-in output format"
 	descriptionDesc    string = "Optional; a contextual description preceding the outputs"
 	defaultHeading     string = "Outputs"
 	defaultDescription string = "Terraform state outputs."
@@ -39,18 +41,20 @@ const (
 type data struct {
 	Heading     string
 	Description string
-	Outputs     map[string]*tfjson.StateOutput
+	Outputs     map[string]templateOutput
 }
 
-func value(output tfjson.StateOutput) string {
-	if output.Sensitive {
-		return sensitive
-	}
+type templateOutput struct {
+	Sensitive bool
+	Value     any
+	valueType string
+}
 
+func value(output templateOutput) string {
 	return fmt.Sprintf("%v", output.Value)
 }
 
-func prettyPrintValue(output tfjson.StateOutput) template.HTML {
+func prettyPrintValue(output templateOutput) template.HTML {
 	if output.Sensitive {
 		return template.HTML(sensitive)
 	}
@@ -63,8 +67,25 @@ func prettyPrintValue(output tfjson.StateOutput) template.HTML {
 	return template.HTML(string(pretty))
 }
 
-func dataType(output tfjson.StateOutput) string {
-	return fmt.Sprintf("%T", output.Value)
+func dataType(output templateOutput) string {
+	return output.valueType
+}
+
+func loadTemplate(output, file string) (*template.Template, error) {
+	funcs := template.FuncMap{
+		"value":       value,
+		"dataType":    dataType,
+		"prettyPrint": prettyPrintValue,
+	}
+	if file != "" {
+		return template.New(filepath.Base(file)).Funcs(funcs).ParseFiles(file)
+	}
+
+	path, err := getTemplatePath(output)
+	if err != nil {
+		return nil, err
+	}
+	return template.New(filepath.Base(path)).Funcs(funcs).ParseFS(templates, path)
 }
 
 func main() {
@@ -72,6 +93,7 @@ func main() {
 	stateFile := flag.String("state-file", "", stateFileDesc)
 	heading := flag.String("heading", defaultHeading, headingDesc)
 	output := flag.String("output", defaultOutput, outputDesc)
+	templateFile := flag.String("template-file", "", templateFileDesc)
 	description := flag.String("description", defaultDescription, descriptionDesc)
 	flag.Parse()
 
@@ -104,23 +126,28 @@ func main() {
 		exit(err)
 	}
 
-	tmpl, err := getTemplatePath(*output)
+	t, err := loadTemplate(*output, *templateFile)
 	if err != nil {
 		exit(err)
 	}
 
-	t, err := template.New(strings.Split(tmpl, "/")[1]).Funcs(template.FuncMap{
-		"value":       value,
-		"dataType":    dataType,
-		"prettyPrint": prettyPrintValue,
-	}).ParseFS(templates, tmpl)
-	if err != nil {
-		exit(err)
-	}
-
-	outputs := map[string]*tfjson.StateOutput{}
+	outputs := map[string]templateOutput{}
 	if state.Values != nil {
-		outputs = state.Values.Outputs
+		for name, output := range state.Values.Outputs {
+			if output == nil {
+				exit(fmt.Errorf("output %q is null", name))
+			}
+			// Redact before execution so even a direct .Value reference is safe.
+			v := output.Value
+			if output.Sensitive {
+				v = sensitive
+			}
+			outputs[name] = templateOutput{
+				Sensitive: output.Sensitive,
+				Value:     v,
+				valueType: fmt.Sprintf("%T", output.Value),
+			}
+		}
 	}
 
 	err = t.Execute(os.Stdout, data{

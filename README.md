@@ -31,6 +31,8 @@ Usage of terraputs:
         Optional; the state JSON output by 'terraform show -json'. Read from stdin if omitted
   -state-file string
         Optional; the path to a local file containing 'terraform show -json' output
+  -template-file string
+        Optional; use a local Go template file instead of the built-in output format
 ```
 
 Examples:
@@ -47,6 +49,31 @@ terraform show -json | terraputs -heading "Terraform Outputs"
 terraform show -json > show.json
 terraputs < show.json
 ```
+
+### Custom templates
+
+Use `-template-file` to replace the built-in Markdown or HTML layout. For
+example, save the following as `release.tmpl` to list outputs in release notes:
+
+```gotemplate
+## {{ .Heading }}
+{{ .Description }}
+{{ range $name, $output := .Outputs }}
+- {{ $name }} ({{ dataType $output }}): {{ value $output }}
+{{ else }}
+No outputs.
+{{ end }}
+```
+
+```sh
+terraform show -json | terraputs -template-file release.tmpl -heading "Release outputs"
+```
+
+The file takes precedence over `-output` and uses Go's `html/template` engine,
+including its contextual escaping. Each entry in `.Outputs` has a `.Value`
+and a `.Sensitive` flag. Sensitive values are replaced with `sensitive; redacted`
+before the template runs. The helpers `value`, `prettyPrint` and `dataType`
+format an output as plain text, indented JSON or its original Go type.
 
 ### Results examples
 
